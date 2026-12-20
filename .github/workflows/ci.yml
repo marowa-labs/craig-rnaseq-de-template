@@ -1,0 +1,56 @@
+name: RNA-seq DE pipeline
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    container:
+      image: bioconductor/bioconductor_docker:RELEASE_3_24
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Quarto
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates
+          curl -fsSL -o /tmp/quarto.deb \
+            https://github.com/quarto-dev/quarto-cli/releases/download/v1.11.9/quarto-1.11.9-linux-amd64.deb
+          apt-get install -y /tmp/quarto.deb
+          quarto --version
+
+      - name: Restore R environment
+        run: |
+          Rscript -e 'install.packages("renv", repos = "https://cloud.r-project.org")'
+          Rscript -e 'renv::restore(prompt = FALSE)'
+
+      - name: Run analysis and render report
+        run: Rscript run_all.R
+
+      - name: Check rendered report
+        run: |
+          test -s docs/index.html
+          grep -q "CRISPLD2" docs/index.html
+          grep -q "Executive Summary" docs/index.html
+          grep -q "Issue #136" docs/index.html
+          test -s results/figures/pca_vst.png
+          test -s results/figures/volcano_dex.png
+          test -s results/figures/ma_plot_shrinkage.png
+          test -s results/figures/heatmap_top_de_genes.png
+          test -s results/figures/dispersion_estimates.png
+          test -s results/figures/enrichment_go_bp_dotplot.png
+          test -s results/tables/deseq2_results_all.csv
+          test -s results/tables/known_glucocorticoid_targets.csv
+          grep -q "DESeq2_" results/tables/session_info.txt
+
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airway-de-report
+          path: |
+            docs/index.html
+            results/tables/headline_numbers.csv
+            results/figures/*.png

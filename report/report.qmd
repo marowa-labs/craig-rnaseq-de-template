@@ -1,0 +1,319 @@
+---
+title: "Dexamethasone response in human airway smooth muscle"
+subtitle: "Bulk RNA-seq differential expression report"
+author: "Craig Marowa"
+date: today
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 2
+    toc-location: left
+    number-sections: true
+    theme: cosmo
+    css: styles.css
+    code-fold: true
+    fig-align: center
+    df-print: paged
+    page-layout: article
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+root <- normalizePath("..", mustWork = TRUE)
+if (!file.exists(file.path(root, "results", "tables", "headline_numbers.csv"))) {
+  root <- normalizePath(".", mustWork = TRUE)
+}
+tables <- file.path(root, "results", "tables")
+figures <- file.path(root, "results", "figures")
+
+read_table <- function(name) {
+  path <- file.path(tables, name)
+  if (!file.exists(path)) stop("Missing result table: ", path)
+  utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE)
+}
+
+fig_path <- function(stub) {
+  path <- file.path(figures, paste0(stub, ".png"))
+  if (!file.exists(path)) stop("Missing figure: ", path)
+  # Relative to report/report.qmd so Quarto can embed the PNG.
+  file.path("..", "results", "figures", paste0(stub, ".png"))
+}
+
+fmt_p <- function(x) {
+  ifelse(is.na(x), "NA", formatC(x, format = "e", digits = 2))
+}
+fmt_fc <- function(x) {
+  ifelse(is.na(x), "NA", sprintf("%.2f", x))
+}
+
+headline <- read_table("headline_numbers.csv")
+qc <- read_table("qc_summary.csv")
+lib <- read_table("library_sizes.csv")
+audit <- read_table("shrinkage_audit.csv")
+known <- read_table("known_glucocorticoid_targets.csv")
+top20 <- read_table("deseq2_top20.csv")
+go <- read_table("enrichment_go_bp.csv")
+kegg <- read_table("enrichment_kegg.csv")
+enrich <- read_table("enrichment_summary.csv")
+kegg_status_lines <- readLines(file.path(tables, "kegg_status.txt"))
+kegg_status <- sub("^status: ", "", kegg_status_lines[grepl("^status: ", kegg_status_lines)])
+kegg_note <- sub("^note: ", "", kegg_status_lines[grepl("^note: ", kegg_status_lines)])
+
+crisp <- known[known$symbol == "CRISPLD2", , drop = FALSE]
+n_known_recovered <- sum(known$recovered %in% TRUE)
+```
+
+# Executive Summary
+
+This report asks whether dexamethasone treatment changes gene expression in primary human airway smooth muscle cells, using the public RNA-seq experiment from Himes et al. (PLoS One, 2014; GEO [GSE52778](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE52778)). The Bioconductor `airway` package supplies gene-level counts for eight libraries: four donors, each measured untreated and after dexamethasone.
+
+The statistical model is paired by donor: `~ cell + dex`. Treatment is therefore estimated within donor, and donor-to-donor baseline differences are not absorbed into the dexamethasone coefficient.
+
+```{r headline-cards, results='asis'}
+cat('<div class="headline-grid">')
+cat(sprintf('<div class="headline-card"><div class="label">Genes tested</div><div class="value">%s</div></div>', format(headline$n_genes_tested, big.mark = ",")))
+cat(sprintf('<div class="headline-card"><div class="label">DE genes, padj &lt; 0.05</div><div class="value">%s</div></div>', format(headline$n_sig_padj_0_05, big.mark = ",")))
+cat(sprintf('<div class="headline-card"><div class="label">CRISPLD2 log2FC</div><div class="value">%s</div></div>', fmt_fc(headline$crispld2_log2FoldChange)))
+cat('</div>')
+```
+
+- **`r format(headline$n_genes_tested, big.mark = ",")` genes** were tested after count prefiltering (`r format(headline$n_genes_raw, big.mark = ",")` genes in the input matrix; `r format(headline$n_genes_after_prefilter, big.mark = ",")` retained).
+- **`r headline$n_sig_padj_0_05` genes** are differentially expressed at Benjamini–Hochberg `padj < 0.05` (`r headline$n_sig_padj_0_05_up` higher and `r headline$n_sig_padj_0_05_down` lower after dexamethasone). Applying the additional effect-size filter `|shrunken log2FC| >= 1` leaves **`r headline$n_sig_strict` genes**. Himes et al. reported 316 genes with a different quantification and testing procedure, so the gene counts are not expected to match exactly. The directional recovery of CRISPLD2 and the other glucocorticoid targets is the biological check used here.
+- **CRISPLD2**, the glucocorticoid-responsive gene highlighted by Himes et al., is up-regulated (ashr log2FC `r fmt_fc(headline$crispld2_log2FoldChange)`, MLE log2FC `r fmt_fc(headline$crispld2_log2FoldChange_MLE)`, padj = `r fmt_p(headline$crispld2_padj)`).
+
+# Quality Control
+
+Library sizes are the total gene counts assigned to each sample. They are used here as a sequencing-depth check. DESeq2 size-factor normalisation accounts for depth differences before testing.
+
+```{r library-size-table}
+lib_show <- lib[, c("sample_id", "cell", "dex", "library_size", "genes_detected")]
+names(lib_show) <- c("Sample", "Donor", "Dexamethasone", "Library size", "Genes detected")
+knitr::kable(lib_show, format.args = list(big.mark = ","), align = "llrrr")
+```
+
+![Library sizes for the eight airway samples. Depth is similar across donors and treatment, with no library small enough to drop.](`r fig_path("library_sizes")`)
+
+The PCA uses variance-stabilised counts (`vst`, `blind = TRUE`) so the transformation is not informed by the treatment design.
+
+![PCA of VST counts. Points are coloured by dexamethasone treatment and shaped by donor.](`r fig_path("pca_vst")`)
+
+PC1 explains `r qc$pc1_percent_variance`% of the variance and PC2 explains `r qc$pc2_percent_variance`%. PC1 separates untreated from dexamethasone-treated libraries. Donor differences remain visible, especially on PC2, which is why the differential-expression model includes `cell` as a blocking factor.
+
+The sample-distance heatmap is the Euclidean distance between VST profiles. Darker cells are more similar. The annotation bars mark treatment and donor.
+
+![Sample-to-sample distances on VST counts, with dexamethasone and donor annotation bars.](`r fig_path("sample_distance_heatmap")`)
+
+Median library size is `r format(round(qc$median_library_size), big.mark = ",")` counts (range `r format(qc$min_library_size, big.mark = ",")` to `r format(qc$max_library_size, big.mark = ",")`). No sample was excluded.
+
+# Statistical Model & Diagnostics
+
+Each donor was cultured in both conditions, so the eight libraries are four pairs. The design is:
+
+```r
+design = ~ cell + dex
+```
+
+`cell` is a fixed donor effect. `dex` is the treatment effect, with `untrt` as the reference level. The reported contrast is `dex_trt_vs_untrt`: dexamethasone-treated minus untreated, on the log2 scale.
+
+A treatment-only design, `~ dex`, would ignore pairing. Donor differences would then inflate the residual variance and weaken the dexamethasone test. Because every donor contributes both conditions, the paired model is the design that matches the experiment.
+
+Genes were retained if they had at least 10 counts in at least 4 samples. DESeq2 then estimated size factors, gene-wise dispersions, a mean–dispersion trend, and moderated dispersions, and fit a negative-binomial Wald test for the `dex` coefficient.
+
+![DESeq2 dispersion estimates. Gene-wise estimates shrink toward the fitted trend; the final dispersion is the value used in the Wald test.](`r fig_path("dispersion_estimates")`)
+
+A well-behaved fit shows dispersion falling as mean count rises, with the final estimates shrunk toward that trend. Outlier replacement was not applied: the default DESeq2 rule requires at least 7 replicates in the smallest group, and this study has 4.
+
+# Differential Expression Results
+
+Wald tests used the MLE model. Adjusted p-values are Benjamini–Hochberg values from `results()`. Fold changes in the ranking tables, volcano plot, and strict gene list are ashr-shrunken estimates. Shrinkage reduces exaggerated fold changes for low-count genes; it does not change the Wald p-values.
+
+| Threshold | Genes | Up | Down |
+|---|---:|---:|---:|
+| `padj < 0.05` | `r headline$n_sig_padj_0_05` | `r headline$n_sig_padj_0_05_up` | `r headline$n_sig_padj_0_05_down` |
+| `padj < 0.05` and `|shrunken log2FC| >= 1` | `r headline$n_sig_strict` | `r headline$n_sig_strict_up` | `r headline$n_sig_strict_down` |
+
+## Top 20 genes by adjusted p-value
+
+```{r top20-table}
+top_show <- top20[, c("symbol", "gene_id", "baseMean", "log2FoldChange", "log2FoldChange_MLE", "padj")]
+names(top_show) <- c("Symbol", "Ensembl ID", "Base mean", "log2FC (ashr)", "log2FC (MLE)", "padj")
+top_show[["Base mean"]] <- round(top_show[["Base mean"]], 1)
+top_show[["log2FC (ashr)"]] <- round(top_show[["log2FC (ashr)"]], 3)
+top_show[["log2FC (MLE)"]] <- round(top_show[["log2FC (MLE)"]], 3)
+top_show$padj <- fmt_p(top_show$padj)
+
+if (requireNamespace("DT", quietly = TRUE)) {
+  DT::datatable(
+    top_show,
+    rownames = FALSE,
+    options = list(pageLength = 10, dom = "tip", scrollX = TRUE),
+    caption = "Top 20 genes ranked by adjusted p-value. Positive log2 fold change means higher expression after dexamethasone."
+  )
+} else {
+  knitr::kable(top_show, align = "llrrrr")
+}
+```
+
+![Volcano plot for dexamethasone versus untreated. CRISPLD2 and other glucocorticoid-responsive genes are labelled, together with additional high-confidence hits.](`r fig_path("volcano_dex")`)
+
+![MA plots of MLE and ashr log2 fold changes. Shrinkage mainly affects low-mean genes, whose unshrunken fold changes are noisy.](`r fig_path("ma_plot_shrinkage")`)
+
+![The top differentially expressed genes, shown as row-wise z-scores of design-aware VST counts. Columns are samples, annotated by donor and treatment.](`r fig_path("heatmap_top_de_genes")`)
+
+The heatmap uses the `r min(40, headline$n_sig_padj_0_05)` genes with the smallest adjusted p-values. Rows and columns are clustered. Within each donor, treated and untreated samples separate on these genes, which is the expression pattern the paired test summarises.
+
+# Known-Biology Sanity Check
+
+Himes et al. reported dexamethasone induction of known glucocorticoid-responsive genes in these airway smooth muscle cells, including `DUSP1`, `KLF15`, `PER1`, and `TSC22D3`, and identified `CRISPLD2` as a steroid-responsive gene with functional follow-up. `FKBP5` is included here as an additional canonical glucocorticoid receptor target.
+
+A gene passes this check when the ashr log2 fold change is positive and `padj < 0.05`. This is a directional concordance check against prior biology. It is not an independent validation cohort.
+
+```{r known-biology}
+known_show <- known[, c("symbol", "gene_id", "log2FoldChange", "log2FoldChange_MLE", "padj", "observed_direction", "recovered")]
+names(known_show) <- c("Symbol", "Ensembl ID", "log2FC (ashr)", "log2FC (MLE)", "padj", "Direction", "Up and padj < 0.05")
+known_show[["log2FC (ashr)"]] <- round(known_show[["log2FC (ashr)"]], 3)
+known_show[["log2FC (MLE)"]] <- round(known_show[["log2FC (MLE)"]], 3)
+known_show$padj <- fmt_p(known_show$padj)
+knitr::kable(known_show, align = "llrrlll")
+```
+
+`r n_known_recovered` of `r nrow(known)` checked targets were recovered as significantly up-regulated. CRISPLD2 (`r crisp$gene_id`) has ashr log2FC `r fmt_fc(crisp$log2FoldChange)` and padj = `r fmt_p(crisp$padj)`. The direction matches the induction reported by Himes et al.
+
+# Pathway Enrichment
+
+Over-representation analysis used `clusterProfiler`. The query set is the Entrez IDs of genes with `padj < 0.05`. The background universe is the Entrez IDs of genes that DESeq2 tested. GO Biological Process terms come from the local `org.Hs.eg.db` annotation. KEGG pathways require a query to the KEGG service.
+
+```{r enrichment-summary}
+knitr::kable(
+  data.frame(
+    Item = c("Universe (Entrez IDs)", "Query genes (padj < 0.05, Entrez IDs)", "GO BP terms", "KEGG status", "KEGG terms"),
+    Value = c(enrich$universe_entrez, enrich$query_entrez, enrich$go_bp_terms, enrich$kegg_status, enrich$kegg_terms)
+  ),
+  align = "lr"
+)
+```
+
+```{r go-dotplot, results='asis'}
+go_fig <- file.path(figures, "enrichment_go_bp_dotplot.png")
+if (file.exists(go_fig)) {
+  cat("![GO Biological Process dotplot for dexamethasone-responsive genes.](../results/figures/enrichment_go_bp_dotplot.png)\n")
+} else {
+  cat("No GO Biological Process dotplot was written because no term passed the enrichment cutoffs.\n")
+}
+```
+
+```{r go-table}
+if (nrow(go) == 0) {
+  cat("No GO Biological Process term passed the enrichment cutoffs.\n")
+} else {
+  go_show <- utils::head(go[, c("ID", "Description", "GeneRatio", "BgRatio", "p.adjust", "Count")], 10)
+  names(go_show) <- c("GO ID", "Description", "Gene ratio", "Background ratio", "padj", "Count")
+  go_show$padj <- fmt_p(go_show$padj)
+  knitr::kable(go_show, align = "llrrrr")
+}
+```
+
+```{r kegg-section, results='asis'}
+kegg_fig <- file.path(figures, "enrichment_kegg_dotplot.png")
+if (identical(kegg_status, "completed") && file.exists(kegg_fig)) {
+  cat("![KEGG pathway dotplot for dexamethasone-responsive genes.](../results/figures/enrichment_kegg_dotplot.png)\n\n")
+  kegg_show <- utils::head(kegg[, c("ID", "Description", "GeneRatio", "BgRatio", "p.adjust", "Count")], 10)
+  names(kegg_show) <- c("KEGG ID", "Description", "Gene ratio", "Background ratio", "padj", "Count")
+  kegg_show$padj <- fmt_p(kegg_show$padj)
+  print(knitr::kable(kegg_show, align = "llrrrr"))
+} else {
+  cat("**KEGG note.** ", kegg_note, "\n", sep = "")
+}
+```
+
+The leading GO Biological Process terms are vascular and circulatory processes, extracellular-matrix organisation, and related developmental programmes. Those terms fit an airway smooth-muscle experiment, and they also overlap heavily with one another. The leading KEGG terms include cytoskeletal and adhesion pathways, which is consistent with a contractile cell type. Broad KEGG maps such as pathways in cancer collect many of the same signalling genes and should not be read as a disease call.
+
+Interpretation limits:
+
+- The universe is the set of genes tested in this experiment, not the whole genome. Changing the prefilter or the annotation map changes the enrichment result.
+- Over-representation uses a hard gene list. It does not use the full ranked statistic, which is what GSEA does. A non-significant pathway here is not evidence that the pathway is unchanged.
+- GO and KEGG terms overlap. Several top terms can describe the same genes.
+- Enrichment nominates processes for follow-up. It does not, by itself, establish mechanism.
+
+# Shrinkage & DESeq2 Issue #136 Audit Note
+
+Primary fold changes in this report are **ashr**-shrunken estimates from `lfcShrink(..., type = "ashr")`. apeglm is the other commonly used estimator and is discussed here because DESeq2 issue #136 affects `apeglm` and `normal`, not `ashr`.
+
+Issue #136 arises only after DESeq2 replaces outlier counts. Replacement is attempted when the smallest group has at least 7 replicates (`minReplicatesForReplace = 7`). For a replaced gene, `DESeq()` refits dispersions and coefficients on the replacement counts, stores those counts in `assays(dds)[["replaceCounts"]]`, and leaves the original counts in `counts(dds)`. Wald p-values come from the refit. Historically, `lfcShrink(type = "apeglm")` and `type = "normal"` then refit the original counts, so a shrunken fold change could disagree with the p-value, including a sign flip. `ashr` uses the MLE and standard error already stored in the results table, so it does not repeat that refit.
+
+DESeq2 1.54.1 and later add `useReplaced = TRUE`, which makes the apeglm and normal paths fit the replacement counts. This template records the installed DESeq2 version and whether that argument exists.
+
+```{r audit-table}
+audit_show <- data.frame(
+  Item = c(
+    "DESeq2 version",
+    "Shrinkage estimator",
+    "Contrast",
+    "Minimum replicates per condition",
+    "replaceCounts present",
+    "Genes with replaced outliers",
+    "useReplaced available",
+    "Issue #136 status"
+  ),
+  Value = c(
+    audit$deseq2_version,
+    audit$shrink_estimator,
+    audit$contrast,
+    audit$replicates_per_condition_min,
+    audit$replaceCounts_present,
+    audit$n_genes_outlier_replaced,
+    audit$useReplaced_argument_available,
+    audit$issue_136_status
+  )
+)
+knitr::kable(audit_show, align = "ll")
+```
+
+For this airway analysis, `replaceCounts` is `r ifelse(isTRUE(audit$replaceCounts_present), "present", "absent")`. The minimum group size is `r audit$replicates_per_condition_min`, which is below 7, so outlier replacement was not applied and issue #136 does not affect these fold changes.
+
+Client cohorts with **n >= 7** are handled as follows:
+
+1. After `DESeq()`, the pipeline checks whether `replaceCounts` is present and how many genes were refit.
+2. Primary shrinkage remains `ashr`, which is valid with or without replacement.
+3. If a project switches the estimator to `apeglm` and `replaceCounts` exists, the template fits apeglm on the replacement counts: `useReplaced = TRUE` when the installed DESeq2 provides that argument, otherwise by temporarily placing `replaceCounts` into `counts(dds)` for the shrinkage call only.
+4. The audit table is rewritten on every run, so the report states the estimator and the issue #136 status for that cohort.
+
+# Methods Paragraph & Reproducibility
+
+## Methods paragraph
+
+::: {.methods-box}
+Gene-level counts for the dexamethasone airway experiment (Himes et al., PLoS One, 2014; GEO GSE52778) were obtained from the Bioconductor `airway` package. The analysis used eight libraries from four donors, each contributing one untreated and one dexamethasone-treated sample. Counts were analysed in R with DESeq2. Genes with at least 10 counts in at least four samples were retained. Size factors, dispersions, and Wald tests were estimated under the paired design `~ cell + dex`, with untreated samples as the reference. The reported contrast was dexamethasone-treated versus untreated. P-values were adjusted by the Benjamini–Hochberg procedure. Log2 fold changes were shrunk with the ashr estimator for ranking and visualisation; adjusted p-values were taken from the unshrunken Wald fit. Genes with `padj < 0.05` were called differentially expressed, and a stricter list additionally required an absolute shrunken log2 fold change of at least 1. Ensembl gene identifiers were mapped to HGNC symbols and Entrez IDs with `org.Hs.eg.db`. Over-representation of Gene Ontology Biological Process terms was tested with `clusterProfiler` against the set of genes tested by DESeq2. Quality-control ordination used a variance-stabilising transformation. Package versions are recorded below.
+:::
+
+## Software versions
+
+The versions below were captured when the pipeline finished. The lockfile `renv.lock` records the same environment for restoration.
+
+```{r session-info, results='asis'}
+session_file <- file.path(tables, "session_info.txt")
+if (file.exists(session_file)) {
+  session_text <- paste(readLines(session_file), collapse = "\n")
+} else {
+  session_text <- paste(capture.output(sessionInfo()), collapse = "\n")
+}
+cat("```\n", session_text, "\n```\n", sep = "")
+```
+
+## Reproduce this report
+
+From the repository root, after R and Quarto are available:
+
+```bash
+Rscript -e 'install.packages("renv", repos = "https://cloud.r-project.org")'
+Rscript -e 'renv::restore(prompt = FALSE)'
+Rscript run_all.R
+```
+
+`run_all.R` executes `R/01_qc.R`, `R/02_deseq2.R`, `R/03_plots.R`, and `R/04_enrichment.R`, then renders this document to `docs/index.html`. The equivalent Make target is `make all`.
+
+To analyse a client count matrix, set `counts_source` to `"csv"` in `R/config.R`, place the matrix at `data/counts.csv` with gene IDs in the first column, and replace `data/samplesheet.csv` so that sample identifiers match the count-matrix columns.

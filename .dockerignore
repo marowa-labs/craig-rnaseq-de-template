@@ -1,0 +1,8 @@
+.git
+.github
+.quarto
+renv/library
+renv/staging
+results/objects
+report/report.html
+report/report_files

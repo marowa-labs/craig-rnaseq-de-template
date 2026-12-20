@@ -1,0 +1,28 @@
+# R
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+*.Rproj
+
+# renv
+renv/library/
+renv/local/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/sandbox/
+renv/staging/
+
+# Quarto
+.quarto/
+report/report.html
+report/report_files/
+report/*_files/
+
+# Regenerated analysis objects
+results/objects/*.rds
+
+# OS
+.DS_Store
+Thumbs.db

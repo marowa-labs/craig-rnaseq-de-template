@@ -1,0 +1,2 @@
+"deseq2_version","shrink_estimator","contrast","design","replicates_per_condition_min","min_replicates_for_replace_default","replaceCounts_present","n_genes_outlier_replaced","useReplaced_argument_available","issue_136_status","apeglm_handling"
+"1.54.2","ashr","dex_trt_vs_untrt","~ cell + dex",4,7,FALSE,0,TRUE,"unaffected: fewer than 7 replicates per group, so DESeq2 did not create replaceCounts","apeglm not required for the primary airway results"

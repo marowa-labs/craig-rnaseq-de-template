@@ -1,0 +1,2 @@
+"n_genes_raw","n_genes_after_prefilter","n_genes_tested","n_sig_padj_0_05","n_sig_padj_0_05_up","n_sig_padj_0_05_down","n_sig_strict","n_sig_strict_up","n_sig_strict_down","crispld2_gene_id","crispld2_log2FoldChange","crispld2_log2FoldChange_MLE","crispld2_padj","shrink_estimator","replaceCounts_present"
+63677,16139,15826,4081,2190,1891,675,376,299,"ENSG00000103196",2.58649624179457,2.6272796982015,1.59476373473571e-45,"ashr",FALSE
