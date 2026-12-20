@@ -1,0 +1,110 @@
+/* Publication styling for the airway differential-expression report. */
+
+:root {
+  --ink: #1f2933;
+  --muted: #52606d;
+  --rule: #d9e2ec;
+  --accent: #3d5a80;
+  --up: #c44536;
+}
+
+body {
+  color: var(--ink);
+  font-size: 1.02rem;
+  line-height: 1.6;
+}
+
+h1, h2, h3 {
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 0.25rem;
+  margin-top: 2.2rem;
+}
+
+.subtitle, .quarto-title-block .subtitle {
+  color: var(--muted);
+}
+
+.headline-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0 1.4rem;
+}
+
+.headline-card {
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--accent);
+  padding: 0.8rem 0.9rem;
+  background: #f8fafc;
+}
+
+.headline-card .label {
+  color: var(--muted);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.headline-card .value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin-top: 0.15rem;
+}
+
+figure {
+  margin: 1.2rem 0 1.6rem;
+}
+
+figcaption, .figure-caption {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+table {
+  font-size: 0.92rem;
+}
+
+.cell-output-display,
+.html-widget,
+.dataTables_wrapper,
+div.sourceCode,
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+main table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+blockquote {
+  border-left: 3px solid var(--accent);
+  color: var(--ink);
+  background: #f8fafc;
+  padding: 0.6rem 1rem;
+}
+
+.methods-box {
+  border: 1px solid var(--rule);
+  background: #fbfcfd;
+  padding: 0.9rem 1rem;
+  font-size: 0.96rem;
+}
+
+@media (max-width: 800px) {
+  .headline-grid {
+    grid-template-columns: 1fr;
+  }
+}

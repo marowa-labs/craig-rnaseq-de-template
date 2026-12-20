@@ -1,0 +1,38 @@
+Package: craigrnaseq
+Title: Craig Marowa Bulk RNA-seq Differential Expression Template
+Version: 1.0.0
+Authors@R: person("Craig", "Marowa", role = c("aut", "cre"))
+Description: Reproducible bulk RNA-seq differential expression template and
+    worked airway example used by Craig Marowa.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.4)
+Imports:
+    airway,
+    AnnotationDbi,
+    ashr,
+    clusterProfiler,
+    DESeq2,
+    dplyr,
+    DT,
+    ggplot2,
+    ggrepel,
+    jsonlite,
+    knitr,
+    org.Hs.eg.db,
+    pheatmap,
+    RColorBrewer,
+    readr,
+    rmarkdown,
+    scales,
+    sessioninfo,
+    stringr,
+    SummarizedExperiment,
+    svglite,
+    tibble,
+    tidyr
+Suggests:
+    apeglm,
+    KEGGREST,
+    renv
